@@ -1,0 +1,207 @@
+@import url("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap");
+@import "tailwindcss";
+
+@theme {
+  /* Dark palette: black ground, dark forest green surfaces, maroon accents */
+  --font-sans: "Space Grotesk", "Segoe UI", sans-serif;
+  --font-display: "Space Grotesk", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --color-bg: #0a0d0b;
+  --color-surface: #111a15;
+  --color-raised: #16221b;
+  --color-fg: #eaf0ec;
+  --color-muted: #97a89d;
+  --color-accent: #e07a88;
+  --color-accent-fg: #fdf2f4;
+  --color-danger: #7c1d2a;
+  --color-danger-fg: #fdf2f4;
+  --color-warn: #f08a96;
+  --color-line: #23382c;
+  --color-cluster: #0c120e;
+  --color-cluster-fg: #eaf0ec;
+  --color-cluster-muted: #97a89d;
+  --color-cluster-line: #2c4636;
+  --radius-lg: 20px;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Shape kept from the previous look; colors are the dark black / forest / maroon palette */
+@layer base {
+  ::selection {
+    background: #7c1d2a;
+    color: #fdf2f4;
+  }
+
+  :focus-visible {
+    outline: 2px solid #e07a88;
+    outline-offset: 2px;
+  }
+}
+
+main section.rounded-lg,
+main article.rounded-lg,
+main div.rounded-lg {
+  border-radius: 22px 10px 22px 10px;
+}
+
+main section.rounded-lg,
+main article.rounded-lg {
+  box-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.7);
+}
+
+main section.rounded-lg:nth-of-type(even),
+main article.rounded-lg:nth-of-type(even) {
+  border-radius: 10px 22px 10px 22px;
+}
+
+button.rounded-lg,
+a.rounded-lg,
+select.rounded-lg,
+input.rounded-lg {
+  border-radius: 999px;
+}
+
+/* Maroon fills for primary buttons, active tabs and indicator dots/bars.
+   --color-accent itself is a light maroon so maroon TEXT stays readable on dark. */
+.bg-accent {
+  background-color: #8a2232;
+}
+.bg-accent\/20 {
+  background-color: rgba(138, 34, 50, 0.4);
+}
+
+/* Status badges */
+.text-emerald-300 {
+  color: #6fd39a;
+}
+.border-emerald-500\/70 {
+  border-color: #3d8b5e;
+}
+.bg-emerald-500\/15 {
+  background-color: rgba(61, 139, 94, 0.22);
+}
+.text-amber-300 {
+  color: #f0c36a;
+}
+.border-amber-400\/70 {
+  border-color: #b8903a;
+}
+.bg-amber-400\/15 {
+  background-color: rgba(184, 144, 58, 0.2);
+}
+.text-red-300 {
+  color: #f29aa6;
+}
+.border-red-500\/70 {
+  border-color: #b8404f;
+}
+.bg-red-500\/15 {
+  background-color: rgba(153, 38, 54, 0.3);
+}
+.bg-amber-300 {
+  background-color: #e0b050;
+}
+.bg-red-400 {
+  background-color: #e0606f;
+}
+
+/* Drive Report charts on dark forest cards */
+svg line[stroke="#2e2e2e"] {
+  stroke: #23382c;
+}
+svg text[fill="#9a9a9a"] {
+  fill: #97a89d;
+}
+svg line[stroke="#f4f4f4"] {
+  stroke: #eaf0ec;
+}
+svg [stroke="#ff5a5a"],
+svg [fill="#ff5a5a"] {
+  stroke: #f0707f;
+  fill: #f0707f;
+}
+svg [stroke="#fbbf24"],
+svg [fill="#fbbf24"] {
+  stroke: #f0c040;
+  fill: #f0c040;
+}
+svg line[stroke="#fbbf24"],
+svg line[stroke="#ff5a5a"] {
+  fill: none;
+}
+svg rect[fill="#c8102e"] {
+  fill: #c2384a;
+}
+
+[style*="#ff7a59"] { color: #ff8a66 !important; background-color: #ff8a66 !important; }
+[style*="#6cb6ff"] { color: #6cb6ff !important; background-color: #6cb6ff !important; }
+[style*="#c084fc"] { color: #c89bff !important; background-color: #c89bff !important; }
+[style*="#34d399"] { color: #4fd6a0 !important; background-color: #4fd6a0 !important; }
+[style*="#facc15"] { color: #f5d34a !important; background-color: #f5d34a !important; }
+[style*="#f472b6"] { color: #f58cc0 !important; background-color: #f58cc0 !important; }
+[style*="#94a3b8"] { color: #b8c4d0 !important; background-color: #b8c4d0 !important; }
+svg path[stroke="#ff7a59"] { stroke: #ff8a66; }
+svg path[stroke="#6cb6ff"] { stroke: #6cb6ff; }
+svg path[stroke="#c084fc"] { stroke: #c89bff; }
+svg path[stroke="#34d399"] { stroke: #4fd6a0; }
+svg path[stroke="#facc15"] { stroke: #f5d34a; }
+svg path[stroke="#f472b6"] { stroke: #f58cc0; }
+svg path[stroke="#94a3b8"] { stroke: #b8c4d0; }
+
+/* Shift light: pulsing maroon SHIFT! */
+@keyframes shift-pulse {
+  0%, 100% { background-color: #8a2232; border-color: #e07a88; }
+  50% { background-color: #7c1d2a; border-color: #8a2232; }
+}
+.shift-pulse {
+  animation: shift-pulse 0.5s ease-in-out infinite;
+}
+
+/* Typography: JetBrains Mono with tabular figures for numeric readouts and logs */
+.tabular-nums,
+.font-mono,
+section[aria-label="Messages"] p,
+input[aria-label="Hex bytes to send"] {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
