@@ -17,6 +17,7 @@ What the test car's computer (1994 Cherokee 4.0L, PCM 56030117) answers to `14 <
 | 0C | Target idle air (IAC) position | raw steps |
 | 41 | Vehicle speed | raw mph. **Reads double on the test car**, see below |
 | 0E | Long-term fuel trim | raw − 128 counts. See below |
+| 0D | Idle fuel adaptation | raw − 128 counts. Same scale as 0E. Logged so Drive Report can compare idle adapt with LTFT |
 | 3B | Fuel system status | **does not answer** on this computer |
 
 ## Also answer (use `--all` or `--pids`)
@@ -33,7 +34,6 @@ What the test car's computer (1994 Cherokee 4.0L, PCM 56030117) answers to `14 <
 | 12 | Cam/crank sync | bit 4 set = in sync |
 | 47 | Spark advance (second copy) | × 0.5 degrees |
 | 46 | Delta throttle position | × 0.0196 V |
-| 0D | Idle fuel adaptation | raw, 128 = neutral (same scale as 0E) |
 | 10 | — | same byte as engine speed (rpm ÷ 32). The code labels it "Fuel command"; it isn't one |
 | 13, 1E, 1F | Key-on cycles since errors 1–3 | raw count |
 | 1D | Cruise set speed | × 0.5 mph |

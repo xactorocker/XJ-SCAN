@@ -133,6 +133,10 @@ type ScanState = {
   driveView: boolean;
   /** Gauges tab is open, so gauge slot PIDs are polled. */
   gaugesView: boolean;
+  /** Target RPM while the Tests tab is holding idle with SCI 19, or null when idle hold is off. */
+  idleHoldRpm: number | null;
+  /** Last read-only memory byte from SCI 15, or null if none this connection. */
+  memoryRead: { address: number; value: number } | null;
 };
 
 export const useScan = create<ScanState>(() => ({
@@ -174,6 +178,8 @@ export const useScan = create<ScanState>(() => ({
   reconnectAttempt: 0,
   driveView: false,
   gaugesView: false,
+  idleHoldRpm: null,
+  memoryRead: null,
 }));
 
 export const RECONNECT_ATTEMPTS = 5;
@@ -216,6 +222,8 @@ let reconnectRunning = false;
 let lastSerialPort: WebSerialPort | null = null;
 let savedNibbleSwap = false;
 let byteOrderConfirmed = false;
+/** SCI 19 payload (rpm/8) while idle hold is active, or null. */
+let idleHoldByte: number | null = null;
 
 function columnNames(pids: number[]): string[] {
   return [
@@ -348,6 +356,8 @@ function enqueue<T>(fn: () => Promise<T>): Promise<T> {
 
 async function closeCurrent() {
   wantLive = false;
+  idleHoldByte = null;
+  useScan.setState({ idleHoldRpm: null });
   releaseWakeLock();
   for (let i = 0; i < 80 && polling; i++) await sleep(40);
   await persistLog();
@@ -572,6 +582,15 @@ export function planPollCycle(pids: number[], fastPids: number[], cursor: number
 async function pollOnce() {
   const current = link;
   if (!current) return;
+  if (idleHoldByte !== null) {
+    try {
+      await current.holdIdle(idleHoldByte);
+    } catch (error) {
+      idleHoldByte = null;
+      useScan.setState({ idleHoldRpm: null });
+      log(error instanceof Error ? error.message : String(error), "bad");
+    }
+  }
   const stateNow = useScan.getState();
   const pids = activePidsForState(stateNow);
   if (!pids.length) {
@@ -810,6 +829,8 @@ async function bringUp(
     liveProblem: null,
     peaks: {},
     anomalies: [],
+    idleHoldRpm: null,
+    memoryRead: null,
     loop: "unknown",
     readMisses: 0,
     bridgeVersion: "",
@@ -1202,7 +1223,10 @@ export function disconnect() {
         bridgeVersion: "",
         reconnecting: false,
         reconnectAttempt: 0,
+        idleHoldRpm: null,
+        memoryRead: null,
       });
+      idleHoldByte = null;
       await persistLog();
       log("Disconnected. A log you already captured is still here, and saved logs stay in this browser.");
     } finally {
@@ -1215,8 +1239,9 @@ export function toggleLive() {
   if (useScan.getState().busy || useScan.getState().status !== "ready" || !link) return;
   if (wantLive) {
     wantLive = false;
+    idleHoldByte = null;
     releaseWakeLock();
-    useScan.setState({ live: false });
+    useScan.setState({ live: false, idleHoldRpm: null });
     return;
   }
   wantLive = true;
@@ -1316,6 +1341,90 @@ export function eraseCodes() {
       await resumeLive(was);
     }
   });
+}
+
+/** Reset learned fuel trim without erasing stored fault codes. SCI 23 02. */
+export function resetFuelTrim() {
+  return enqueue(async () => {
+    if (!link) {
+      log("Connect first.", "bad");
+      return;
+    }
+    const was = await pauseLive();
+    try {
+      const reply = await link.resetFuelTrim();
+      log(`Fuel trim reset response: ${reply.length ? hexs(reply) : "nothing"}`);
+      if (reply.includes(0xf0)) {
+        log("Learned fuel trim is back to neutral (128). Stored fault codes were left alone. The engine relearns on the next drive.");
+      } else {
+        log("The computer did not answer F0. Trim may not have reset.", "bad");
+      }
+    } catch (error) {
+      log(error instanceof Error ? error.message : String(error), "bad");
+    } finally {
+      await resumeLive(was);
+    }
+  });
+}
+
+/** Read one read-only PCM memory byte. SCI 15 <hi> <lo>. */
+export function readMemoryAddress(address: number) {
+  return enqueue(async () => {
+    if (!link) {
+      log("Connect first.", "bad");
+      return;
+    }
+    if (!Number.isInteger(address) || address < 0 || address > 0xffff) {
+      log("Memory address must be a 16-bit hex value, like 8002.", "bad");
+      return;
+    }
+    const was = await pauseLive();
+    try {
+      const value = await link.readMemoryByte(address);
+      useScan.setState({ memoryRead: { address, value } });
+      log(`Memory $${hexByte((address >> 8) & 0xff)}${hexByte(address & 0xff)} = ${hexByte(value)}`);
+    } catch (error) {
+      log(error instanceof Error ? error.message : String(error), "bad");
+    } finally {
+      await resumeLive(was);
+    }
+  });
+}
+
+/**
+ * Hold idle at the requested RPM. Park only. The poll loop resends SCI 19 about twice a second.
+ * Stopping live, disconnecting, or Stop idle hold lets the computer return to its own idle.
+ */
+export function startIdleHold(rpm: number) {
+  return enqueue(async () => {
+    if (!link) {
+      log("Connect first.", "bad");
+      return;
+    }
+    const target = Math.round(rpm);
+    if (!Number.isFinite(target) || target < 400 || target > 2000) {
+      log("Idle hold RPM must be between 400 and 2000.", "bad");
+      return;
+    }
+    idleHoldByte = Math.min(255, Math.round(target / 8));
+    const held = idleHoldByte * 8;
+    useScan.setState({ idleHoldRpm: held });
+    log(`Holding idle near ${held} rpm. Park only. The page resends the request while live data is running.`);
+    if (!wantLive) {
+      wantLive = true;
+      missStreak = 0;
+      useScan.setState({ live: true, liveProblem: null });
+      void acquireWakeLock();
+      void runPoll();
+    }
+  });
+}
+
+export function stopIdleHold() {
+  if (idleHoldByte === null && useScan.getState().idleHoldRpm === null) return;
+  idleHoldByte = null;
+  useScan.setState({ idleHoldRpm: null });
+  log("Idle hold stopped. The computer returns to its own idle.");
 }
 
 export function requestActuatorStop() {

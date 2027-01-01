@@ -30,11 +30,11 @@ All values hex. "Echo" means the computer repeats the byte back.
 |---|---|---|
 | `10` | Fault codes: replies `10`, one byte per code, then end markers (`FE`/`FD`) and a checksum (sum of the bytes before it, low 8 bits). `10 FE 0E` means no codes. | `--codes` |
 | `14 <id>` | Read one live parameter. Each byte is echoed, then the computer repeats the value byte until it receives `00`. | everything live |
-| `15 <hi> <lo>` | Read one byte of the computer's memory at that address. Read-only. | `tools/romcheck.py` |
+| `15 <hi> <lo>` | Read one byte of the computer's memory at that address. Read-only. | Tests tab, `tools/romcheck.py` |
 | `13 <id>` / `13 00` | Start / stop an actuator test (fuel pump relay, an injector, a coil, a fan…). The list is `ACTUATOR_TESTS` in `pc/xj_protocol.py`. | `--actuator` |
-| `17` | Erase stored fault codes. Also clears learned values. | window button |
-| `19 <rpm/8>` | Ask the computer to hold an idle speed. Must be resent about twice a second; it returns to its own idle when you stop. Park only. | `--idle` |
-| `23 02` | Reset the learned long-term fuel trim to neutral (128). Replies `F0`. | `--send "23 02"` |
+| `17` | Erase stored fault codes. Also clears learned values. | Codes tab |
+| `19 <rpm/8>` | Ask the computer to hold an idle speed. Must be resent about twice a second; it returns to its own idle when you stop. Park only. | Tests tab, `--idle` |
+| `23 02` | Reset the learned long-term fuel trim to neutral (128). Replies `F0`. | Codes tab, `--send "23 02"` |
 | `1A <id>` | Switch tests (from ChryslerScanner's table). | `--send` |
 
 `--send "<hex bytes>"` sends anything by hand and prints the reply.

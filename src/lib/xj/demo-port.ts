@@ -85,9 +85,15 @@ export function demoFrame(seconds: number): Frame {
 export class DemoPort implements BytePort {
   private queue = new ByteQueue();
   private bridging = false;
-  private state: "cmd" | "pid" | "stream" | "mem_hi" | "mem_lo" = "cmd";
+  private state: "cmd" | "pid" | "stream" | "mem_hi" | "mem_lo" | "trim" | "idle" = "cmd";
   private memHi = 0;
+  private ltftRaw = 120;
+  private idleAdaptRaw = 122;
+  private idleHoldRpm: number | null = null;
+  private idleHoldAt = 0;
   private escIdx = 0;
+  private lastSciAt = 0;
+  private usbSeen = false;
   private line = "";
   private codes = [0x1c, 0x29];
   private readonly t0 = Date.now();
@@ -141,7 +147,23 @@ export class DemoPort implements BytePort {
   }
 
   private onSci(byte: number) {
+    // Match the Nano bridge: ESC starts XJEXIT only after 50 ms of quiet. A live PID
+    // byte of 0x1B (intake air temp) must pass through to the PCM.
     const ESC = [0x1b, 0x58, 0x4a, 0x45, 0x58, 0x49, 0x54, 0x0a];
+    const now = Date.now();
+    const quietBefore = !this.usbSeen || now - this.lastSciAt >= 50;
+    this.lastSciAt = now;
+    this.usbSeen = true;
+
+    if (this.escIdx === 0) {
+      if (byte === 0x1b && quietBefore) {
+        this.escIdx = 1;
+        return;
+      }
+      this.onPcm(byte);
+      return;
+    }
+
     if (byte === ESC[this.escIdx]) {
       this.escIdx += 1;
       if (this.escIdx === ESC.length) {
@@ -152,7 +174,14 @@ export class DemoPort implements BytePort {
       }
       return;
     }
+
+    const held = this.escIdx;
     this.escIdx = 0;
+    for (let i = 0; i < held; i++) this.onPcm(ESC[i]);
+    this.onPcm(byte);
+  }
+
+  private onPcm(byte: number) {
     if (this.state === "mem_hi") {
       this.memHi = byte;
       this.emit(byte);
@@ -163,6 +192,23 @@ export class DemoPort implements BytePort {
       const addr = ((this.memHi << 8) | byte) & 0xffff;
       const rom: Record<number, number> = { 0x8002: 0x56, 0x8003: 0x03, 0x8004: 0x01, 0x8005: 0x17 };
       this.emit(byte, rom[addr] ?? 0x00);
+      this.state = "cmd";
+      return;
+    }
+    if (this.state === "trim") {
+      this.emit(byte);
+      if (byte === 0x02) {
+        this.ltftRaw = 128;
+        this.idleAdaptRaw = 128;
+        this.emit(0xf0);
+      }
+      this.state = "cmd";
+      return;
+    }
+    if (this.state === "idle") {
+      this.emit(byte);
+      this.idleHoldRpm = byte * 8;
+      this.idleHoldAt = Date.now();
       this.state = "cmd";
       return;
     }
@@ -180,6 +226,8 @@ export class DemoPort implements BytePort {
     this.emit(byte);
     if (byte === 0x14) this.state = "pid";
     else if (byte === 0x15) this.state = "mem_hi";
+    else if (byte === 0x23) this.state = "trim";
+    else if (byte === 0x19) this.state = "idle";
     else if (byte === 0x10) {
       const body = [0x10, ...this.codes, 0xfd];
       const sum = body.reduce((total, item) => (total + item) & 0xff, 0);
@@ -187,6 +235,8 @@ export class DemoPort implements BytePort {
       this.state = "cmd";
     } else if (byte === 0x17) {
       this.codes = [];
+      this.ltftRaw = 128;
+      this.idleAdaptRaw = 128;
       this.emit(0xe0);
       this.state = "cmd";
     } else this.state = "cmd";
@@ -197,7 +247,9 @@ export class DemoPort implements BytePort {
     const frame = demoFrame(t);
     const moving = frame.mph >= 1;
     const jitter = moving ? 0 : 30 * Math.random();
-    const rpm = frame.rpm + jitter + (moving ? (Math.random() - 0.5) * 30 : 0);
+    const holding = this.idleHoldRpm !== null && Date.now() - this.idleHoldAt < 1500;
+    if (!holding) this.idleHoldRpm = null;
+    const rpm = holding && this.idleHoldRpm !== null ? this.idleHoldRpm : frame.rpm + jitter + (moving ? (Math.random() - 0.5) * 30 : 0);
     const rpmRaw = rpm / 32;
     const warm = Math.min(1, t / 120);
     const load = Math.min(1, Math.max(0, (frame.map - 4) / 9));
@@ -220,8 +272,8 @@ export class DemoPort implements BytePort {
       // Speed 0x41 reads about double on this XJ, and the app's ÷ 2 fix is on by default.
       0x41: frame.mph * 2,
       0x3b: warm > 0.4 ? 0x02 : 0x01,
-      0x0e: 120,
-      0x0d: 128,
+      0x0e: this.ltftRaw,
+      0x0d: this.idleAdaptRaw,
       0x2d: 128 + (85 - 32) / 1.8,
       0x06: 1.8 / 0.0196,
       0x1c: 2.9 / 0.0196,

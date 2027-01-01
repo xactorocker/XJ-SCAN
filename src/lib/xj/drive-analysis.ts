@@ -378,6 +378,31 @@ export function fmtTrim(counts: number | null | undefined): string {
   return sign + round(counts, 1) + " (" + (pct > 0 ? "+" : "") + pct.toFixed(1) + "%)";
 }
 
+/** Compare idle fuel adaptation (0x0D) with long-term trim (0x0E), both in counts from 128. */
+export function idleAdaptVsLtft(idleAdapt: number, ltft: number): { delta: number; note: string } {
+  const delta = round(idleAdapt - ltft, 1);
+  let note: string;
+  if (delta >= 8) {
+    note =
+      "Idle adapt (0x0D) is " +
+      fmtTrim(delta) +
+      " higher than LTFT (0x0E) — adding more fuel at idle than under load (check for a vacuum leak).";
+  } else if (delta <= -8) {
+    note =
+      "Idle adapt (0x0D) is " +
+      fmtTrim(delta) +
+      " lower than LTFT (0x0E) — pulling more fuel at idle than under load (check fuel pressure, leaky injector, or EVAP purge).";
+  } else if (Math.abs(ltft) > 10 || Math.abs(idleAdapt) > 10) {
+    note =
+      "Idle adapt (0x0D) and LTFT (0x0E) track together (delta " +
+      fmtTrim(delta) +
+      ") — trim shift affects both idle and load.";
+  } else {
+    note = "Idle adapt (0x0D) and LTFT (0x0E) both sit near neutral (delta " + fmtTrim(delta) + ").";
+  }
+  return { delta, note };
+}
+
 /** Carry the latest fresh value of context channels (rpm, coolant...) forward for at most maxAge seconds. */
 function contextAt(samples: Sample[], keys: ChannelKey[], maxAge = 6): Partial<Record<ChannelKey, number>>[] {
   const last: Partial<Record<ChannelKey, { v: number; t: number }>> = {};
@@ -513,30 +538,10 @@ function fuelReport(samples: Sample[], anomalies: Anomaly[]): FuelReport {
   const idleAdapt = trimStats(idleAdaptAll);
   const idleAdaptIdleStats = trimStats(idleAdaptAtIdle);
   const idleRef = idleAdaptIdleStats.median ?? idleAdapt.median;
-  const idleVsLtftDelta =
-    idleRef !== null && ltft.median !== null ? round(idleRef - ltft.median, 1) : null;
-  let idleVsLtftNote: string | null = null;
-  if (idleRef !== null && ltft.median !== null && idleVsLtftDelta !== null) {
-    if (idleVsLtftDelta >= 8) {
-      idleVsLtftNote =
-        "Idle adapt (0x0D) is " +
-        fmtTrim(idleVsLtftDelta) +
-        " higher than LTFT (0x0E) — adding more fuel at idle than under load (check for a vacuum leak).";
-    } else if (idleVsLtftDelta <= -8) {
-      idleVsLtftNote =
-        "Idle adapt (0x0D) is " +
-        fmtTrim(idleVsLtftDelta) +
-        " lower than LTFT (0x0E) — pulling more fuel at idle than under load (check fuel pressure, leaky injector, or EVAP purge).";
-    } else if (Math.abs(ltft.median) > 10 || Math.abs(idleRef) > 10) {
-      idleVsLtftNote =
-        "Idle adapt (0x0D) and LTFT (0x0E) track together (delta " +
-        fmtTrim(idleVsLtftDelta) +
-        ") — trim shift affects both idle and load.";
-    } else {
-      idleVsLtftNote =
-        "Idle adapt (0x0D) and LTFT (0x0E) both sit near neutral (delta " + fmtTrim(idleVsLtftDelta) + ").";
-    }
-  }
+  const compared =
+    idleRef !== null && ltft.median !== null ? idleAdaptVsLtft(idleRef, ltft.median) : null;
+  const idleVsLtftDelta = compared?.delta ?? null;
+  const idleVsLtftNote = compared?.note ?? null;
   const pctRich = o2Hot.length ? (100 * o2Hot.filter((p) => p.v > 0.55).length) / o2Hot.length : null;
   const pctLean = o2Hot.length ? (100 * o2Hot.filter((p) => p.v < 0.35).length) / o2Hot.length : null;
 
