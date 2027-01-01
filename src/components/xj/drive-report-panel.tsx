@@ -360,6 +360,13 @@ function VerdictCards({ report }: { report: DriveReport }) {
           label="Idle adapt vs LTFT (0x0D − 0x0E)"
           value={fu.idleVsLtftDelta !== null ? fmtTrim(fu.idleVsLtftDelta) : "—"}
         />
+        {fu.idleAdapt.n === 0 ? (
+          <p className="mt-2 text-sm text-muted">Idle adapt was not in this log. Standard gauges now include 0x0D, so a new drive can compare idle adapt with LTFT.</p>
+        ) : fu.idleVsLtftNote ? (
+          <p className="mt-2 text-sm text-muted" data-testid="report-trim-compare">
+            {fu.idleVsLtftNote}
+          </p>
+        ) : null}
         <Stat label="O2 min / max" value={fu.o2Min === null ? "—" : fmt(fu.o2Min, 2) + " / " + fmt(fu.o2Max, 2) + " V"} />
         <Stat label="O2 rich >0.55 V / lean <0.35 V (hot)" value={fu.pctRich === null ? "—" : fmt(fu.pctRich, 0, "%") + " / " + fmt(fu.pctLean, 0, "%")} />
         <Stat label="Closed loop inferred (hot)" value={fmt(fu.closedLoopPct, 0, "%")} />

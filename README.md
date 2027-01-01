@@ -87,4 +87,5 @@ The earlier Flinger/app-builder tree (`web-app/`, with auth, server, migrations,
 - SCI: 7812.5 baud, inverted 5 V, PCM echoes each byte.
 - Diagnostic plug: cavity 2 ground; 3 PCM receive (to Nano D11); 4 PCM transmit (to Nano D10); 6 switched 12 V — never connect to data.
 - LTFT = raw − 128 counts, about 0.26% per count. Speed PID reads about double on this Jeep.
+- Standard live gauges include idle fuel adaptation (`0x0D`) so Drive Report can compare it with LTFT. Codes can reset learned trim (`23 02`) without erasing fault codes. Tests can hold idle and read one memory byte.
 - No Chrysler ROM images are included.

@@ -118,8 +118,21 @@ class SimBridgePort implements BytePort {
     }
   }
 
+  private lastSciAt = 0;
+  private usbSeen = false;
+
   private onBridgeByte(raw: number) {
-    if (raw === BRIDGE_ESCAPE[this.escIdx]) {
+    const now = Date.now();
+    const quietBefore = !this.usbSeen || now - this.lastSciAt >= 50;
+    this.lastSciAt = now;
+    this.usbSeen = true;
+
+    if (this.escIdx === 0) {
+      if (raw === 0x1b && quietBefore) {
+        this.escIdx = 1;
+        return;
+      }
+    } else if (raw === BRIDGE_ESCAPE[this.escIdx]) {
       this.escIdx += 1;
       if (this.escIdx === BRIDGE_ESCAPE.length) {
         this.escIdx = 0;
@@ -130,8 +143,17 @@ class SimBridgePort implements BytePort {
         }, 5);
       }
       return;
+    } else {
+      const held = this.escIdx;
+      this.escIdx = 0;
+      for (let i = 0; i < held; i++) this.onPcmByte(BRIDGE_ESCAPE[i]);
+      this.onPcmByte(raw);
+      return;
     }
-    this.escIdx = 0;
+    this.onPcmByte(raw);
+  }
+
+  private onPcmByte(raw: number) {
     if (!this.keyOn) return; // PCM silent when key OFF / bench
 
     const b = this.pcmSwap ? swapNibbles(raw) : raw;

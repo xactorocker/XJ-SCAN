@@ -310,6 +310,24 @@ export class Link {
     return this.collect(250, 80);
   }
 
+  /** Reset learned long-term fuel trim to neutral. SCI `23 02`, reply `F0`. */
+  async resetFuelTrim(): Promise<number[]> {
+    this.port.resetInput();
+    await this.sendWithEcho(0x23);
+    await this.sendWithEcho(0x02);
+    return this.collect(250, 80);
+  }
+
+  /**
+   * Ask the PCM to hold an idle speed. SCI `19 <rpm/8>`.
+   * Must be resent about twice a second; the computer returns to its own idle when the messages stop.
+   */
+  async holdIdle(rpmByte: number): Promise<void> {
+    this.port.resetInput();
+    await this.sendWithEcho(0x19);
+    await this.sendWithEcho(rpmByte & 0xff);
+  }
+
   async rawSend(data: number[]): Promise<number[]> {
     this.port.resetInput();
     const received: number[] = [];
@@ -338,7 +356,9 @@ export class Link {
     const other: number[] = [];
     while (true) {
       const got = await this.getByte(Math.max(0, deadline - Date.now()));
-      if (got === byte) return;
+      if (got === byte) {
+        return;
+      }
       if (got === null) {
         if (other.length) throw new LinkError(`Echo mismatch: sent ${hexByte(byte)}, got ${hexs(other)}`);
         throw new LinkError(`No echo for byte ${hexByte(byte)}`);

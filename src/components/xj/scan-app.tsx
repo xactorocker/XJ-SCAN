@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Gauge, Square, TriangleAlert, Usb } from "lucide-react";
-import { ACTUATORS, PARAMS, presentScaled, WARMUP_PIDS } from "@/lib/xj/catalog";
-import { fmtDuration } from "@/lib/xj/drive-analysis";
+import { ACTUATORS, FUEL_TRIM_PIDS, PARAMS, presentScaled, WARMUP_PIDS } from "@/lib/xj/catalog";
+import { fmtDuration, idleAdaptVsLtft } from "@/lib/xj/drive-analysis";
 import {
   cancelReconnect,
   clearLines,
@@ -13,13 +13,17 @@ import {
   recoverSavedDrive,
   eraseCodes,
   readCodes,
+  readMemoryAddress,
   requestActuatorStop,
+  resetFuelTrim,
   runActuator,
   selectPids,
   sendRaw,
   setByteOrder,
   setInverted,
   setShowRaw,
+  startIdleHold,
+  stopIdleHold,
   toggleFastPid,
   toggleLive,
   toggleLogging,
@@ -76,7 +80,7 @@ export function ScanApp() {
   const scan = useScan();
   const [tab, setTab] = useState<Tab>("live");
   const [serialOk, setSerialOk] = useState<boolean | null>(null);
-  const [ask, setAsk] = useState<null | "erase" | { id: number; seconds: number; force: boolean }>(null);
+  const [ask, setAsk] = useState<null | "erase" | "trim" | { idle: number } | { id: number; seconds: number; force: boolean }>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -201,11 +205,12 @@ export function ScanApp() {
         {tab === "drive" ? <DriveViewPanel /> : null}
         {tab === "gauges" ? <GaugeCluster /> : null}
         {tab === "report" ? <DriveReportPanel /> : null}
-        {tab === "codes" ? <CodesPanel onErase={() => setAsk("erase")} /> : null}
+        {tab === "codes" ? <CodesPanel onErase={() => setAsk("erase")} onResetTrim={() => setAsk("trim")} /> : null}
         {tab === "tests" ? (
           <TestsPanel
             disabled={!connected || busy}
             onRun={(id, seconds, force) => setAsk({ id, seconds, force })}
+            onHoldIdle={(rpm) => setAsk({ idle: rpm })}
           />
         ) : null}
         {tab === "hookup" ? <HookupPanel /> : null}
@@ -239,6 +244,8 @@ export function ScanApp() {
           onCancel={() => setAsk(null)}
           onConfirm={() => {
             if (ask === "erase") void eraseCodes();
+            else if (ask === "trim") void resetFuelTrim();
+            else if ("idle" in ask) void startIdleHold(ask.idle);
             else void runActuator(ask.id, ask.seconds, ask.force);
             setAsk(null);
           }}
@@ -406,6 +413,10 @@ function LivePanel({ onHookup }: { onHookup: () => void }) {
   const [raw, setRaw] = useState("14 0A");
   const coolant = scan.values[0x05];
   const note = o2Sentence(scan.o2, coolant);
+  const ltft = scan.values[0x0e];
+  const idleAdapt = scan.values[0x0d];
+  const trimNote =
+    typeof ltft === "number" && typeof idleAdapt === "number" ? idleAdaptVsLtft(idleAdapt, ltft).note : null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -429,6 +440,9 @@ function LivePanel({ onHookup }: { onHookup: () => void }) {
         </button>
         <button type="button" className={buttonClass("quiet")} onClick={() => selectPids([0x02])}>
           O2 only
+        </button>
+        <button type="button" className={buttonClass("quiet")} onClick={() => selectPids(FUEL_TRIM_PIDS)}>
+          Fuel trims
         </button>
       </div>
 
@@ -520,6 +534,11 @@ function LivePanel({ onHookup }: { onHookup: () => void }) {
               ))}
             </div>
             {note ? <p className="text-sm text-muted">{note}</p> : null}
+            {trimNote ? (
+              <p className="text-sm text-muted" data-testid="live-trim-compare">
+                {trimNote}
+              </p>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -633,7 +652,7 @@ function O2Trace({ history }: { history: number[] }) {
   );
 }
 
-function CodesPanel({ onErase }: { onErase: () => void }) {
+function CodesPanel({ onErase, onResetTrim }: { onErase: () => void; onResetTrim: () => void }) {
   const codes = useScan((s) => s.codes);
   const transport = useScan((s) => s.transport);
   const status = useScan((s) => s.status);
@@ -648,7 +667,13 @@ function CodesPanel({ onErase }: { onErase: () => void }) {
         <button type="button" className={buttonClass("danger")} disabled={!ready} onClick={onErase}>
           Erase fault codes
         </button>
+        <button type="button" className={buttonClass("quiet")} disabled={!ready} onClick={onResetTrim}>
+          Reset fuel trim
+        </button>
       </div>
+      <p className="text-sm text-muted">
+        Reset fuel trim sends 23 02 and puts learned trim back to neutral without erasing stored codes. Erasing codes also resets trim. Don’t do either before a drive you want to compare with an earlier one.
+      </p>
       {transport === "demo" ? <p className="text-sm text-muted">Demo codes are invented so you can see the layout.</p> : null}
       {codes === null ? (
         <p className="text-muted">Nothing read yet. Connect, key on, then read.</p>
@@ -672,17 +697,25 @@ function CodesPanel({ onErase }: { onErase: () => void }) {
 function TestsPanel({
   disabled,
   onRun,
+  onHoldIdle,
 }: {
   disabled: boolean;
   onRun: (id: number, seconds: number, force: boolean) => void;
+  onHoldIdle: (rpm: number) => void;
 }) {
   const [id, setId] = useState(ACTUATORS[0]?.id ?? 0x33);
   const [seconds, setSeconds] = useState(3);
   const [force, setForce] = useState(false);
+  const [idleRpm, setIdleRpm] = useState(900);
+  const [memoryAddr, setMemoryAddr] = useState("8002");
   const busy = useScan((s) => s.busy);
+  const idleHoldRpm = useScan((s) => s.idleHoldRpm);
+  const memoryRead = useScan((s) => s.memoryRead);
   const spec = ACTUATORS.find((item) => item.id === id) ?? ACTUATORS[0];
+  const parsedAddr = Number.parseInt(memoryAddr, 16);
   return (
-    <section className="flex max-w-xl flex-col gap-4">
+    <section className="flex max-w-xl flex-col gap-6">
+      <div className="flex flex-col gap-4">
       <p>
         These switch real hardware: the fuel pump, an injector, a coil, a fan. Key on, engine off, a few seconds, and only the one you mean.
       </p>
@@ -729,6 +762,69 @@ function TestsPanel({
           Stop now
         </button>
       </div>
+      </div>
+
+      <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
+        <h2 className="font-display text-2xl uppercase">Idle hold</h2>
+        <p className="text-sm text-muted">
+          Asks the computer to hold an idle speed (SCI 19). Park only, parking brake on. The page resends the request while live data is running. Stop, or leave this page’s live session, and the computer returns to its own idle.
+        </p>
+        <label className="flex flex-col gap-1 text-sm text-muted">
+          Target RPM
+          <input
+            type="number"
+            min={400}
+            max={2000}
+            step={8}
+            value={idleRpm}
+            onChange={(event) => setIdleRpm(Math.min(2000, Math.max(400, Number(event.target.value) || 400)))}
+            className="min-h-11 rounded-lg border border-line bg-bg px-3 text-fg"
+          />
+        </label>
+        {idleHoldRpm !== null ? (
+          <p className="text-sm" data-testid="idle-hold-status">
+            Holding near {idleHoldRpm} rpm.
+          </p>
+        ) : null}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={buttonClass("danger")} disabled={disabled} onClick={() => onHoldIdle(idleRpm)}>
+            Hold idle
+          </button>
+          <button type="button" className={buttonClass("quiet")} disabled={idleHoldRpm === null} onClick={stopIdleHold}>
+            Stop idle hold
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
+        <h2 className="font-display text-2xl uppercase">Memory byte</h2>
+        <p className="text-sm text-muted">
+          Reads one read-only byte (SCI 15). The part number lives at 8002–8005. This is a single-byte peek, not a program dump.
+        </p>
+        <label className="flex flex-col gap-1 text-sm text-muted">
+          Address (hex)
+          <input
+            value={memoryAddr}
+            onChange={(event) => setMemoryAddr(event.target.value.replace(/[^0-9a-fA-F]/g, "").slice(0, 4))}
+            className="min-h-11 rounded-lg border border-line bg-bg px-3 font-mono text-fg"
+            spellCheck={false}
+            aria-label="Memory address in hex"
+          />
+        </label>
+        <button
+          type="button"
+          className={buttonClass("quiet")}
+          disabled={disabled || !Number.isFinite(parsedAddr)}
+          onClick={() => void readMemoryAddress(parsedAddr)}
+        >
+          Read byte
+        </button>
+        {memoryRead ? (
+          <p className="font-mono text-sm" data-testid="memory-read-result">
+            ${memoryRead.address.toString(16).toUpperCase().padStart(4, "0")} = {memoryRead.value.toString(16).toUpperCase().padStart(2, "0")} ({memoryRead.value})
+          </p>
+        ) : null}
+      </div>
     </section>
   );
 }
@@ -739,12 +835,32 @@ function Confirm({
   onCancel,
   onConfirm,
 }: {
-  ask: "erase" | { id: number; seconds: number; force: boolean };
+  ask: "erase" | "trim" | { idle: number } | { id: number; seconds: number; force: boolean };
   demo: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const actuator = ask === "erase" ? null : ACTUATORS.find((item) => item.id === ask.id);
+  const idleAsk = typeof ask === "object" && "idle" in ask ? ask : null;
+  const actuatorAsk = typeof ask === "object" && "id" in ask ? ask : null;
+  const actuator = actuatorAsk ? ACTUATORS.find((item) => item.id === actuatorAsk.id) : null;
+  const title =
+    ask === "erase"
+      ? "Erase stored codes?"
+      : ask === "trim"
+        ? "Reset fuel trim?"
+        : idleAsk
+          ? `Hold idle near ${Math.round(idleAsk.idle / 8) * 8} rpm?`
+          : `Run ${actuator?.name ?? "test"}?`;
+  const detail =
+    ask === "erase"
+      ? "This clears the stored fault codes. On a real Jeep it also puts the learned fuel trim back to neutral, and the engine relearns on the next drive."
+      : ask === "trim"
+        ? "This sends 23 02 and puts learned fuel trim back to neutral. Stored fault codes stay. The engine relearns on the next drive. Don’t do this before a drive you want to compare with an earlier one."
+        : idleAsk
+          ? "Park only, parking brake on, wheels blocked. The computer holds this idle only while the page keeps resending the request. Stop idle hold, stop live, or disconnect and it returns to its own idle."
+          : `${actuator?.caution ?? ""} Key on, engine off. The page sends the stop command when the time is up, or when you press Stop now.`;
+  const confirmLabel = ask === "erase" ? "Erase" : ask === "trim" ? "Reset trim" : idleAsk ? "Hold idle" : "Run it";
+  const danger = ask === "erase" || ask === "trim" || Boolean(idleAsk);
   return (
     <div className="fixed inset-0 z-30 flex items-end justify-center bg-bg/80 p-4 sm:items-center" role="presentation" onClick={onCancel}>
       <div
@@ -755,20 +871,16 @@ function Confirm({
         onClick={(event) => event.stopPropagation()}
       >
         <h2 id="confirm-title" className="font-display text-3xl uppercase">
-          {ask === "erase" ? "Erase stored codes?" : `Run ${actuator?.name ?? "test"}?`}
+          {title}
         </h2>
-        <p className="mt-2 text-sm">
-          {ask === "erase"
-            ? "This clears the stored fault codes. On a real Jeep it also puts the learned fuel trim back to neutral, and the engine relearns on the next drive."
-            : `${actuator?.caution ?? ""} Key on, engine off. The page sends the stop command when the time is up, or when you press Stop now.`}
-        </p>
+        <p className="mt-2 text-sm">{detail}</p>
         {demo ? <p className="mt-2 text-sm text-muted">This is the demo Jeep. Nothing in a real engine computer changes.</p> : null}
         <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" className={buttonClass("quiet")} autoFocus onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className={buttonClass(ask === "erase" ? "danger" : "accent")} onClick={onConfirm}>
-            {ask === "erase" ? "Erase" : "Run it"}
+          <button type="button" className={buttonClass(danger ? "danger" : "accent")} onClick={onConfirm}>
+            {confirmLabel}
           </button>
         </div>
       </div>
